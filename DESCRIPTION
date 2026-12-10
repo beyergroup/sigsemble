@@ -1,0 +1,48 @@
+Package: sigsemble
+Type: Package
+Title: Consensus Transcriptomic Signatures and Rank-Based Scores
+Version: 0.1.4
+Authors@R: c(
+    person("Tsimafei", "Padvitski", email = "tpadvits@uni-koeln.de",
+           role = c("aut", "cre"),
+           comment = c(ORCID = "0000-0001-9528-8657",
+                       "conception, PDS/HDS method and original code, package design, review, validation")),
+    person("Claude", role = "aut",
+           comment = "AI model by Anthropic (Claude Opus 5.5): implementation, tests, documentation, under the maintainer's direction and review"),
+    person("Paula", "Unger Avila", role = "aut",
+           comment = "co-developed the damage signature and score functions (SharedFunctions.R) and the HDS"),
+    person("Pavel", "Grobushkin", role = "aut",
+           comment = "random-effects consensus method (NeuronalDamageScore)"),
+    person("University of Cologne", role = "cph")
+    )
+Description: Derives consensus transcriptomic signatures from differential
+    expression results of several studies by rank aggregation or
+    random-effects meta-analysis, and scores
+    cells, spots or bulk samples with such signatures using rank-based
+    methods (AUCell). Implements the method behind the podocyte and
+    hepatocyte damage scores of Padvitski et al. (2026)
+    <doi:10.1016/j.xgen.2026.101337>.
+License: MIT + file LICENSE
+Encoding: UTF-8
+Depends:
+    R (>= 4.4.0)
+Imports:
+    AUCell,
+    graphics,
+    grDevices,
+    Matrix,
+    methods,
+    stats,
+    utils
+Suggests:
+    knitr,
+    metafor,
+    rmarkdown,
+    testthat (>= 3.0.0)
+biocViews: GeneExpression, Transcriptomics, SingleCell, GeneSetEnrichment
+Config/testthat/edition: 3
+VignetteBuilder: knitr
+Roxygen: list(markdown = TRUE)
+URL: https://github.com/beyergroup/sigsemble, https://beyergroup.github.io/sigsemble/
+BugReports: https://github.com/beyergroup/sigsemble/issues
+Config/roxygen2/version: 8.1.1

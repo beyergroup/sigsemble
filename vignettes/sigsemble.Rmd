@@ -1,0 +1,479 @@
+---
+title: "Using sigsemble"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Using sigsemble}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{css, echo = FALSE}
+h1 { margin-top: 3.5em; }
+h2 { margin-top: 2em; }
+p.caption, figcaption, .figcaption { font-size: 1em; color: #555; margin-top: 0.3em; margin-bottom: 1.5em; }
+```
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+has_aucell <- requireNamespace("AUCell", quietly = TRUE)
+fig_no <- 0   # figure numbers in the captions
+fig <- function(caption) { fig_no <<- fig_no + 1; paste0("Figure ", fig_no, ". ", caption) }
+```
+
+This manual walks through a complete sigsemble analysis:
+from the differential-expression (DE) tables of several studies to a consensus signature, and from the
+signature to scores for cells or samples. Every step runs on simulated data that ships with the package,
+so the whole document runs in seconds. The same steps on real podocyte data are in
+`vignette("podocyte_example")`.
+
+The manual has two parts, one for each task:
+
+- **Part A, building a signature** (sections 3–5): from DE tables to a tested consensus signature.
+- **Part B, scoring** (sections 6–11): from a signature, your own or a bundled one, to scores and
+  their interpretation.
+
+If you only want to score with a bundled signature, skip part A.
+
+# 1. Overview
+
+sigsemble generalises the method behind the podocyte and hepatocyte damage scores (PDS, HDS) of
+Padvitski et al., *Cell Genomics* 2026
+([doi:10.1016/j.xgen.2026.101337](https://doi.org/10.1016/j.xgen.2026.101337)).
+
+1. **Derive.** Several studies of the same cell type compare a disease, injury or other condition
+   with controls. Each gives a DE table. sigsemble finds the genes that change in the same direction
+   in most studies and ranks them by how consistently they change: the consensus signature.
+2. **Score.** Each cell, spot or bulk sample of a new dataset is scored by how highly the signature's
+   up-genes rank in it, minus how highly its down-genes rank (AUCell).
+
+```{r workflow, echo = FALSE, fig.width = 8, fig.height = 3.2, fig.cap = fig("The sigsemble workflow. Part A builds a signature from DE tables; Part B scores cells or samples with a derived or bundled signature.")}
+op <- par(mar = c(0, 0, 0, 0))
+plot(NA, xlim = c(0, 10), ylim = c(0, 4), axes = FALSE, xlab = "", ylab = "")
+box_at <- function(x, y, label, fill = "grey95", w = 1.85, h = 0.75) {
+  rect(x - w / 2, y - h / 2, x + w / 2, y + h / 2, col = fill, border = "grey40")
+  text(x, y, label, cex = 0.75)
+}
+arrow <- function(x0, y0, x1, y1) arrows(x0, y0, x1, y1, length = 0.08, col = "grey30")
+text(0.1, 3.75, "Part A: building a signature", adj = 0, font = 2, cex = 0.8)
+text(0.1, 1.75, "Part B: scoring", adj = 0, font = 2, cex = 0.8)
+box_at(1.1, 3, "DE tables\n(>= 6 studies)")
+box_at(3.5, 3, "test_signature()\nshared signature?")
+box_at(5.9, 3, "derive_signature()\nstudy_influence()")
+box_at(8.6, 3.2, "get_signature()\n(bundled PDS, HDS)", h = 0.65)
+box_at(8.6, 2, "signature", fill = "#FBE3D6", h = 0.6)
+box_at(1.1, 1, "expression\n(cells or samples)")
+box_at(3.5, 1, "score_signature()\nplot_scores()")
+box_at(5.9, 1, "sweep_signature()\ncheck_depth_bias()")
+box_at(8.6, 0.7, "score per cell\nor sample", fill = "#D6E6F4", h = 0.65)
+arrow(2.05, 3, 2.55, 3); arrow(4.45, 3, 4.95, 3)
+arrow(6.85, 2.8, 7.66, 2.15)                       # derived signature
+arrow(8.6, 2.87, 8.6, 2.32)                        # or a bundled one
+arrow(7.66, 1.85, 4.45, 1.3)                       # signature -> scoring
+arrow(2.05, 1, 2.55, 1); arrow(4.45, 1, 4.95, 1); arrow(6.85, 0.85, 7.66, 0.75)
+par(op)
+```
+
+To derive a signature, you need:
+
+- DE tables from **at least 6 independent studies or disease models** of one cell type (fewer cannot
+  show that the studies agree; section 4);
+- tables that all compare condition against control, in the same cell type and species, with the
+  same kind of gene IDs.
+
+To score, a signature and an expression matrix are enough. The published PDS and HDS, and an updated
+PDS, are bundled (section 6).
+
+# 2. Installation
+
+```r
+install.packages("BiocManager")
+BiocManager::install("AUCell")          # needed for scoring
+install.packages("metafor")             # optional; only for checks of method = "meta"
+# install.packages("remotes")
+remotes::install_github("beyergroup/sigsemble")
+```
+
+```{r}
+library(sigsemble)
+```
+
+The examples use simulated data. `simulate_signature_data()` makes DE tables for several studies,
+plus one single-cell count matrix with control and experimental cells, with planted up- and
+down-regulated genes:
+
+```{r}
+sim <- simulate_signature_data(n_studies = 8, n_cells = 60, seed = 1)
+names(sim$de_list)
+head(sim$de_list[[1]], 3)
+dim(sim$counts)
+table(sim$labels)
+```
+
+# Part A. Building a signature
+
+# 3. Preparing the DE tables
+
+## Formats
+
+Give one DE table per study, in a named list. Each table must compare **condition against
+control**, so that a positive fold change means "up in the condition". `read_de()` reads the output of
+common tools and recognises them from their column names:
+
+| Tool | Fold change | p-value | Statistic | Standard error |
+|---|---|---|---|---|
+| DESeq2, PyDESeq2 | `log2FoldChange` | `pvalue` | `stat` | `lfcSE` |
+| limma (`topTable()`) | `logFC` | `P.Value` | `t` | from `logFC / t` |
+| edgeR (`topTags()`) | `logFC` | `PValue` | none | none |
+| Seurat (`FindMarkers()`) | `avg_log2FC` | `p_val` | none | none |
+
+Any other table works with `format = "generic"` and the column names. A table can also be a
+path to a `.csv`, `.tsv` or `.txt` file.
+
+```{r}
+de1 <- read_de(sim$de_list[[1]])
+head(de1, 3)
+
+# a table from another tool, with its own column names
+my_table <- data.frame(symbol = c("GeneA", "GeneB"), log2fc = c(1.2, -0.8), p = c(0.001, 0.04))
+read_de(my_table, format = "generic", gene_col = "symbol", lfc_col = "log2fc", p_col = "p")
+```
+
+You don't need to call `read_de()` yourself: the functions below accept raw tables and read them.
+
+## Checklist
+
+- **Same cell type.** Signatures from bulk tissue mix changes in cell composition with changes
+  within cells. For a cell-type signature, use DE tables of sorted cells, or pseudobulk or
+  cell-level DE within one annotated cell type.
+- **Same gene IDs and species.** Mixing symbols and Ensembl IDs, or mouse and human symbols, silently
+  removes genes.
+- **Unfiltered tables.** Keep all tested genes, not only the significant ones. The method ranks genes
+  within each study and needs the full ranking.
+- **Studies that share controls** (two disease arms against one control group) are not
+  independent. Mark them as one family (section 4).
+
+## The gene universe
+
+A signature should be built only from genes that are expressed in the target cell type. Otherwise
+genes that respond in contaminating cells can enter it. `expressed_genes()` lists the genes detected
+in at least 3 % of the cells of a counts matrix restricted to that cell type, as for the published
+signatures:
+
+```{r}
+universe <- expressed_genes(sim$counts, min_detection = 0.03)
+length(universe)
+```
+
+# 4. Testing whether the studies share a signature
+
+`derive_signature()` always returns genes, even when the studies have nothing in common. Check first
+with `test_signature()` that the studies agree more than chance:
+
+1. **Agreement between studies.** The mean correlation of the studies' signed DE statistics,
+   compared with random sign flips of whole studies. The flips keep everything about each study and
+   destroy only the agreement between them.
+2. **Held-out concordance.** Each study is left out in turn, the signature is derived from the
+   others, and its top genes are checked in the left-out study's DE table, against random gene
+   sets.
+
+```{r}
+tst <- test_signature(sim$de_list, n_top = 40, n_random = 200, gene_universe = universe, seed = 1)
+tst
+```
+
+```{r, fig.width = 8, fig.height = 3.6, fig.cap = fig("Do the studies share a signature? Left: agreement between studies against the sign-flip null. Right: concordance of the signature with each left-out study, against random gene sets.")}
+plot(tst)
+```
+
+Left: the observed agreement (black line) against the agreement after random sign flips of whole
+studies (grey). Right: for each left-out study, the AUROC of the signature derived without it
+(points; filled when p < 0.05) against random gene sets (dotted: 95 % range; open circle: mean). `plot(tst, which = 3)`
+shows the pairwise correlations between the studies.
+
+The verdict is:
+
+- **yes**: the studies agree, and the signature replicates in more than half of the left-out
+  studies that could be evaluated;
+- **partly**: they agree, but the signature does not replicate in most left-out studies;
+- **no**: no agreement beyond chance; a signature from these tables is not meaningful;
+- **undetermined**: too few studies or families, or no left-out study could be evaluated. With `k`
+  of them the smallest possible p-value is `1 / 2^(k - 1)`, so 5 can never reach p < 0.05 (and 7
+  never p < 0.01).
+
+A left-out study that cannot be evaluated (for example, when the top genes all go in one direction,
+so there is no AUROC) is not counted as a failure; `tst$held_out$status` says why.
+
+Each DE table should compare independent biological replicates (animals, patients) of the condition
+with its controls; replicates of the same animal or cells of the same sample in a DE test make its
+p-values far too small. Tables that share a control group are not independent of each other. Give
+them as `families`: the studies of one family are then flipped together, pairs of studies within a
+family are left out of the agreement statistic, every pair of families weighs the same, and a family
+is left out as a whole, with one held-out result per family (`tst_fam$held_out_family`):
+
+```{r}
+fam <- c("s1", "s1", "s2", "s3", "s4", "s5", "s6", "s7")   # studies 1 and 2 share controls
+tst_fam <- test_signature(sim$de_list, n_top = 40, n_random = 200, gene_universe = universe,
+                          families = fam, seed = 1)
+tst_fam$verdict
+tst_fam$held_out_family
+```
+
+A "yes" shows that the studies change in the same direction. It cannot tell your condition apart
+from anything else the studies share, such as dissociation stress, sex or one laboratory's
+protocol. Choose the studies with that in mind.
+
+# 5. Deriving the signature
+
+## Rank aggregation (as published)
+
+The default method reproduces the published PDS and HDS:
+
+1. keep genes measured in at least 75 % of the studies;
+2. keep genes that change in the same direction in at least 75 % of the studies;
+3. rank the genes within each study by p-value;
+4. order them by their mean rank over the studies.
+
+```{r}
+sig <- derive_signature(sim$de_list, gene_universe = universe)
+sig
+```
+
+Columns: `gene`, `mean_rank`, `median_rank`, `direction` (+1 up, −1 down in the condition) and
+`n_studies` (studies in which the gene was measured). Only the order and the directions are used
+for scoring, and scoring keeps the order the signature was derived with (`rank_summary`).
+
+With `families`, the studies of one family share one vote in both filters and in the ranks (each
+weighs 1 / family size). Without it, every table counts once, as in the published signatures.
+
+With the DE tables, `plot()` shows how consistently the top genes change across the studies:
+
+```{r, fig.width = 7, fig.height = 8, fig.cap = fig("Log2 fold changes of the top 30 signature genes in each study; genes and studies are clustered.")}
+plot(sig, n = 30, de_list = sim$de_list)
+```
+
+Without `de_list`, `plot(sig)` shows the top genes by rank, coloured by direction.
+
+## Meta-analysis
+
+`method = "meta"` pools the fold changes in a random-effects meta-analysis per gene and orders the
+genes by the lower bound of the confidence interval of the pooled effect. It needs the standard
+error of each fold change (DESeq2 and limma tables have it). Use it when you want effect sizes
+and confidence intervals, or when the studies differ a lot in size.
+
+```{r}
+sig_meta <- derive_signature(sim$de_list, gene_universe = universe, method = "meta")
+head(sig_meta[, c("gene", "effect", "lower", "i2", "fdr", "direction")], 5)
+```
+
+## Does one study dominate?
+
+`study_influence()` derives the signature without each study in turn and reports how much of the top
+list stays:
+
+```{r}
+study_influence(sim$de_list, n_top = 40, gene_universe = universe)
+```
+
+A study whose removal changes the top list much more than the others deserves a second look: a
+different cell type, a strong batch, or a much larger sample size.
+
+# Part B. Scoring
+
+# 6. Choosing a signature
+
+Score with the signature from part A, or with a bundled one:
+
+| Call | Signature | Genes |
+|---|---|---|
+| `get_signature("PDS")` | podocyte damage signature, mouse, as published | 381 |
+| `get_signature("PDS", version = "v3")` | updated PDS, mouse | 747 |
+| `get_signature("HDS")` | hepatocyte damage signature, mouse | 2,614 |
+| `get_signature("HDS", "human")` | HDS top 42 mapped to human genes | 42 |
+
+```{r}
+pds <- get_signature("PDS")
+head(pds, 5)
+table(head(pds, 42)$direction)
+```
+
+The published scores use the top 42 genes (`n_top = 42`). The human HDS table holds only these 42,
+so use it with `n_top = 42` or fewer. There is no human PDS yet; ortholog mapping is planned for
+sigsemble 0.2.
+
+`get_gene_universe("PDS")` and `get_gene_universe("HDS")` return the genes expressed in mouse
+podocytes and hepatocytes within which the signatures were derived. Pass them as `gene_universe` to
+reproduce the published method with your own DE tables (part A).
+
+Gene IDs must match: the bundled signatures use mouse gene symbols (`Nphs2`, not `NPHS2` or an
+Ensembl ID).
+
+# 7. Scoring cells or samples
+
+## The expression data
+
+Provide a genes × cells (or samples) matrix with gene IDs as row names: a base matrix, a sparse
+`dgCMatrix`, or a path to a CSV/TSV file. Raw counts, CPM or log-normalised values all work, because
+only the gene ranks within each cell are used. With a Seurat object, use
+`GetAssayData(obj, layer = "counts")`; with a SingleCellExperiment, `counts(sce)`. For the checks in
+sections 8–10 you also need a label per cell (e.g. control / disease) and, for single-cell data, the
+sample (animal or patient) each cell comes from.
+
+## Scores
+
+```{r, eval = has_aucell}
+scores <- score_signature(sim$counts, sig, n_top = 40, data_type = "single_cell", seed = 1)
+head(scores, 3)
+tapply(scores$score, sim$labels, mean)
+```
+
+The simulated cells come from one sample per group. For illustration, they are split here into
+four mock samples per group. `plot_scores()` shows one row per sample: a violin of its cell
+scores, the cells as dots, a dark bar for the middle 50 % and a white dot for the median. Controls
+are black, the experimental group orange, and dashed lines mark each group's mean of the sample
+means:
+
+```{r, eval = has_aucell, fig.width = 6, fig.height = 4.5, fig.cap = fig("Cell scores per sample: control samples black, condition samples orange.")}
+sample_id <- paste(sim$labels, rep(1:4, length.out = length(sim$labels)), sep = "_")
+plot_scores(scores, sim$labels, sample_id)
+```
+
+The score is `w_up * AUC_up - w_down * AUC_down`. The AUC of a gene set is high when its genes are
+among the most highly ranked genes of a cell, and the weights are the shares of the top `n_top` genes
+that are up and down and are found in the data after the gene filter (`n_up_used`, `n_down_used`).
+If only one direction is found, the score is that set's AUC alone, without weights. Higher scores
+mean more similar to the condition the signature was derived from. Check `n_up_used` and
+`n_down_used`: on a small gene panel many signature genes may be missing.
+
+`data_type` sets two defaults, as in the published analyses:
+
+| | single cell | bulk |
+|---|---|---|
+| genes kept (`min_detection`) | detected in more than 1 % of cells | all |
+| AUCell cutoff (`auc_max_rank`) | top 5 % of the ranked genes | top 20 % |
+
+`"auto"` treats sparse matrices and matrices with more than 500 columns as single-cell, so a sparse
+bulk matrix would be scored as single-cell: set `data_type` explicitly. Set `seed` for reproducible
+single-cell scores, since AUCell breaks ties among zero counts at random. If fewer than half of the
+top `n_top` genes are found in the data, `score_signature()` stops with an error: this usually means
+the gene IDs or the species differ, but a small gene panel (e.g. a targeted spatial panel) gives the
+same error.
+
+Scoring makes a dense copy of the matrix for AUCell's ranking: 20,000 genes × 100,000 cells need
+about 16 GB for that copy. For larger data, score in blocks of cells with the same settings (pass
+`auc_max_rank` and `min_detection` explicitly, so the blocks use the same cutoff).
+
+# 8. Choosing the signature size
+
+`n_top = 42` is the published size. To see how separation between known groups depends on the size,
+use `sweep_signature()`. It scores all sizes from one ranking of the data. With `sample_id`, it also
+compares the sample means, which are the numbers to judge by, because cells from the same animal are not
+independent.
+
+```{r, eval = has_aucell, fig.width = 5, fig.height = 4, fig.cap = fig("Separation of condition and control (AUROC) by signature size, per sample and per cell.")}
+sw <- sweep_signature(sim$counts, sig, sim$labels, sizes = c(5, 10, 20, 40, 80, 120),
+                      sample_id = sample_id, data_type = "single_cell", seed = 1)
+sw[, c("level", "n_top", "n", "auroc", "cohens_d")]
+plot(sw)
+```
+
+`plot(sw, metric = "cohens_d")` shows another metric.
+
+`sweep_signature()` doesn't pick a best size. Look for the size at which separation levels
+off. Choosing the size that separates best in the same data you then report on overfits. Fix the
+size in advance (42 for the published signatures) or choose it on separate data.
+
+# 9. Checking for a depth bias
+
+In sparse single-cell data, AUCell scores can depend on sequencing depth: cells with fewer counts
+can score higher, also among controls. `check_depth_bias()` measures this in three ways:
+
+1. it **downsamples** each cell and rescores it, so any change in score is technical;
+2. it correlates the score with the number of counts and genes per cell, within each group;
+3. it compares that correlation with **random gene sets** matched in expression level.
+
+```{r, eval = has_aucell}
+db <- check_depth_bias(sim$counts, sig, labels = sim$labels, sample_id = sample_id,
+                       n_top = 40, n_random = 10, data_type = "single_cell", seed = 1)
+db
+```
+
+```{r, eval = has_aucell, fig.width = 10, fig.height = 3.6, fig.cap = fig("Depth bias of the score: score against counts per cell, change of the score under downsampling, and the signature compared with expression-matched random gene sets.")}
+plot(db)
+```
+
+Left: score against counts per cell, per group. Middle: the mean change of the score when the
+cells are downsampled; above 0 means the score rises as depth falls. Right: the score's
+correlation with counts per cell (filled) against random gene sets of the same expression level
+(open circles).
+
+Read it this way:
+
+- a clearly negative median slope (score per doubling of depth) means low-depth cells score higher;
+- a `rho_excess` near 0 means the signature depends on depth no more than random genes of the same
+  expression level do;
+- check whether control and condition cells differ in depth, because a depth difference between
+  groups then becomes a score difference.
+
+If there is a bias, compare groups at matched depth, include depth as a covariate, or compare
+sample means rather than single cells.
+
+# 10. Interpreting and reporting scores
+
+**Compare at the sample level.** Cells from one animal or patient are not independent. Average
+scores per sample, then compare the samples (e.g. with a rank test):
+
+```{r, eval = has_aucell}
+per_sample <- aggregate(scores$score, list(sample = sample_id, group = sim$labels), mean)
+per_sample
+```
+
+The mock samples here are splits of one simulated sample per group, not independent animals, so a
+test on them would be meaningless. With real samples (several animals or patients per group), the
+comparison is, for example, `wilcox.test(x ~ group, data = per_sample)`.
+
+When you join scores with sample metadata, match by cell or sample ID, not by position:
+`meta[match(scores$sample, meta$cell), ]`, or check `identical(meta$cell, colnames(counts))`.
+`sweep_signature()` and `check_depth_bias()` match named `labels` and `sample_id` to the column
+names of the matrix and stop if they do not match.
+
+**Comparing datasets.** Scores depend on the genes measured, the platform and the sequencing depth.
+Within one dataset they are directly comparable. Between datasets, compare each dataset's
+conditions with its own controls (e.g. the difference or the AUROC against controls) rather than the
+raw score values. Calibrating scores across datasets is planned for later versions.
+
+**Meaning.** A higher score means more similar to the condition the signature was derived from.
+Whether that is damage depends on the studies behind the signature.
+
+**Report** the signature (published name and version, or your DE tables, their families and
+`derive_signature()` settings), the direction of every contrast (condition vs control), the gene ID
+type, `n_top` and the genes used per direction (`n_up_used`, `n_down_used`), `data_type` or the
+explicit `auc_max_rank` and `min_detection`, the seed, the sigsemble version (`packageVersion("sigsemble")`),
+and the results of `test_signature()` and `check_depth_bias()`. For example:
+
+```{r, eval = has_aucell}
+c(sigsemble = as.character(packageVersion("sigsemble")), n_top = 40,
+  n_up_used = scores$n_up_used[1], n_down_used = scores$n_down_used[1],
+  auc_max_rank = scores$auc_max_rank[1], genes_ranked = scores$n_genes[1])
+```
+
+# 11. Troubleshooting
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| "Only k of the top n signature genes are in x" | gene IDs or species differ | map IDs; for the bundled signatures use mouse symbols |
+| "Could not detect the DE table format" | unusual column names | `read_de(x, format = "generic", lfc_col = , p_col = )` |
+| verdict "undetermined" | fewer than 6 studies or families, or no left-out study evaluable | add studies; see `held_out$status`; part 2 is still reported |
+| "The AUCell cutoff is 1 gene" | very few genes left after the gene filter | lower `min_detection` or raise `auc_max_rank` |
+| "The names of labels do not match the column names of x" | labels named by other IDs | name them by `colnames(x)`, or drop the names to use column order |
+| "signature lists genes as both up and down" | a gene with contradictory directions | fix the signature table |
+| "values that are not numbers" in `read_de()` | text in a numeric column (e.g. "n/a" or "tiny") | clean the column; missing values may be `NA`; p-values such as "<1e-300" are read as their bound |
+| verdict "no" | the studies do not agree | check directions (condition vs control), cell types and IDs |
+| scores differ between runs | AUCell breaks ties at random | set `seed` |
+| `method = "meta"` fails for edgeR or Seurat tables | no standard errors | `se_from_pvalue = TRUE` (approximate), or use `method = "rank"` |
+| warning "n_top is larger than the signature" | short signature | use a smaller `n_top` |
+
+# Session information
+
+```{r}
+sessionInfo()
+```

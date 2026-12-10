@@ -1,0 +1,15 @@
+^.*\.Rproj$
+^\.Rproj\.user$
+^AGENTS\.md$
+^CLAUDE\.md$
+^docs$
+^data-raw$
+^\.github$
+^inst/validation$
+^vignettes/.*\.html$
+^vignettes/.*_files$
+^_pkgdown\.yml$
+^site$
+^tools$
+^vignettes/.*\.Rmd\.orig$
+^CITATION\.cff$

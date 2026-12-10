@@ -1,0 +1,46 @@
+.Rproj.user/
+.Rhistory
+.RData
+.Ruserdata
+*.Rproj
+inst/doc/
+docs/reference/
+*.tar.gz
+*.tgz
+*.Rcheck/
+
+# never commit data objects or raw data (test extracts go in inst/extdata/ deliberately, after review)
+*.rds
+*.rda
+*.RData
+*.h5
+*.h5ad
+*.h5seurat
+*.mtx
+*.bam
+*.fastq*
+.env
+
+# sample keys of validation runs (real sample IDs) never go into git
+*_sample_key.tsv
+
+# console logs of validation runs (can hold sample IDs)
+round2_inspect*.log
+
+# validation scripts and results live with the STAR Protocols paper; local
+# leftovers of old runs (sample keys, archives, logs) in inst/validation/ stay out of git
+inst/validation/
+
+# where data-raw/example_data_export.R writes
+data-raw/output_local/
+
+# rendered vignettes
+vignettes/*.html
+vignettes/*_files/
+
+# pkgdown website (built locally into site/)
+site/
+
+# local notes for coding agents, not part of the public repository
+AGENTS.md
+CLAUDE.md

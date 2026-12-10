@@ -1,0 +1,56 @@
+# pkgdown website. Built into site/ (git-ignored), because docs/ holds the code sources.
+# Build with tools/build_site.R, from the root:
+#   Rscript tools/build_site.R
+# The podocyte article is precomputed (tools/precompute_vignettes.R), so the site needs no data.
+# GitHub Pages deployment (Actions workflow) is added when the repository goes public; url is the
+# address the site will then have.
+
+url: https://beyergroup.github.io/sigsemble/
+destination: site
+
+template:
+  bootstrap: 5
+  bslib:
+    primary: "#B35806"
+
+navbar:
+  structure:
+    left: [intro, articles, reference, news]
+    right: [search, github]
+
+home:
+  title: "sigsemble: consensus transcriptomic signatures and rank-based scores"
+
+articles:
+  - title: Manuals
+    navbar: ~
+    contents:
+      - sigsemble
+      - podocyte_example
+
+reference:
+  - title: "Part A. Building a signature"
+    desc: From the DE tables of several studies to a tested consensus signature.
+    contents:
+      - read_de
+      - expressed_genes
+      - test_signature
+      - derive_signature
+      - study_influence
+  - title: "Part B. Scoring"
+    desc: From a signature, derived or bundled, to scores and their checks.
+    contents:
+      - get_signature
+      - get_gene_universe
+      - score_signature
+      - sweep_signature
+      - check_depth_bias
+  - title: Figures
+    contents:
+      - starts_with("plot")
+  - title: Example data
+    contents:
+      - simulate_signature_data
+  - title: Package
+    contents:
+      - sigsemble-package

@@ -1,0 +1,22 @@
+citHeader("To cite sigsemble in publications, please cite the package and the article it implements:")
+
+bibentry(
+  bibtype = "Manual",
+  title = "sigsemble: Consensus Transcriptomic Signatures and Rank-Based Scores",
+  author = c(person("Tsimafei", "Padvitski"), person("Paula", "Unger Avila"), person("Pavel", "Grobushkin")),
+  year = "2026",
+  note = paste("R package version", meta$Version),
+  url = "https://github.com/beyergroup/sigsemble"
+)
+
+bibentry(
+  bibtype = "Article",
+  title = "Cell-type-specific damage scores reveal kidney and liver disease trajectories in single-cell and spatial transcriptomics",
+  author = c(person("Tsimafei", "Padvitski"), person("Paula", "Unger Avila"), person("others")),
+  journal = "Cell Genomics",
+  year = "2026",
+  volume = "6",
+  number = "10",
+  pages = "101337",
+  doi = "10.1016/j.xgen.2026.101337"
+)

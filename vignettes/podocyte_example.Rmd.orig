@@ -1,0 +1,263 @@
+---
+title: "Worked example: podocyte damage"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Worked example: podocyte damage}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{css, echo = FALSE}
+h1 { margin-top: 3.5em; }
+h2 { margin-top: 2em; }
+p.caption, figcaption, .figcaption { font-size: 1em; color: #555; margin-top: 0.3em; margin-bottom: 1.5em; }
+```
+
+```{r setup, include = FALSE}
+# Source of the precomputed vignette podocyte_example.Rmd. Edit this file, not podocyte_example.Rmd,
+# and knit it with tools/precompute_vignettes.R, which needs the Zenodo example data.
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.path = "podocyte_example-", dpi = 96)
+fig_no <- 0   # figure numbers in the captions
+fig <- function(caption) { fig_no <<- fig_no + 1; paste0("Figure ", fig_no, ". ", caption) }
+data_dir <- Sys.getenv("SIGSEMBLE_EXAMPLE_DATA", "sigsemble_example_data")
+files <- file.path(data_dir, c("pds_de_tables.rds", "gse184652_podocytes.rds"))
+if (!all(file.exists(files))) stop("example data not found in ", data_dir)
+```
+
+This vignette repeats the steps of `vignette("sigsemble")` on real data. It uses the DE tables of the
+podocyte injury studies behind the podocyte damage signature (PDS) of Padvitski et al., *Cell
+Genomics* 2026, in the version of the updated PDS v3, and podocyte nuclei from GEO
+[GSE184652](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE184652) (Wu et al., *Cell Metab*
+2022), a single-nucleus study of whole kidneys in a mouse model of diabetic kidney disease: db/m
+controls, db/db mice, and db/db mice with uninephrectomy and renin-AAV, 2 days or 2 weeks after the
+start of vehicle treatment. GSE184652 contributed none of the DE tables, so the signature is tested here
+on data it was not derived from.
+
+The results and figures on this page were computed in advance (sigsemble
+`r packageVersion("sigsemble")`, commit `r Sys.getenv("SIGSEMBLE_COMMIT", "unknown")`,
+`r format(Sys.Date())`), so the page shows them without the data.
+To run the code yourself, download the data as described in section 1.
+
+# 1. The data
+
+The example data are deposited on Zenodo:
+[doi:10.5281/zenodo.24712393](https://doi.org/10.5281/zenodo.24712393) (CC BY 4.0). Besides
+`MANIFEST.tsv` (sizes and MD5 checksums) and `README.txt`, the record holds two data files:
+
+| File | Content |
+|---|---|
+| `pds_de_tables.rds` | a named list of DE tables (columns `gene`, `log2FoldChange`, `pvalue`, `stat` where available), one per study or injury model; `pvalue` is `NA` where the DE tool gave none (DESeq2's independent filtering), and these genes still count by the direction of their fold change |
+| `gse184652_podocytes.rds` | a list with `counts` (genes × nuclei, sparse raw counts) and `meta` (`cell`, `group`, `condition`, `sample`); the nuclei the authors labelled as podocytes, after removal of doublets and of nuclei with few detected genes |
+
+```{r, eval = FALSE}
+# download into a folder of your choice (about 12 MB)
+data_dir <- "sigsemble_example_data"
+dir.create(data_dir)
+for (f in c("pds_de_tables.rds", "gse184652_podocytes.rds", "MANIFEST.tsv"))
+  download.file(paste0("https://zenodo.org/records/24712393/files/", f, "?download=1"),
+                file.path(data_dir, f), mode = "wb")
+tools::md5sum(list.files(data_dir, full.names = TRUE))   # compare with MANIFEST.tsv
+```
+
+```{r}
+library(sigsemble)
+de_list <- readRDS(file.path(data_dir, "pds_de_tables.rds"))
+podo <- readRDS(file.path(data_dir, "gse184652_podocytes.rds"))
+
+length(de_list)
+names(de_list)
+dim(podo$counts)
+stopifnot(identical(podo$meta$cell, colnames(podo$counts)))   # metadata rows match the nuclei
+table(podo$meta$condition)
+table(podo$meta$sample)
+```
+
+Three of the tables come from one study and share their control group: the nephrotoxic nephritis
+tables at day 1 and day 5 and the doxorubicin table of GSE146912. Tables that share controls are not
+independent, so they form one family; every other table is its own family:
+
+```{r}
+families <- names(de_list)
+families[families %in% c("nephr.D1_sc", "nephr.D5_sc", "doxo_sc")] <- "GSE146912"
+length(unique(families))
+```
+
+# 2. Do the studies share a signature?
+
+The podocyte gene universe is bundled with the package (`get_gene_universe("PDS")`): the genes
+expressed in mouse podocytes. With `families`, the test works at the level of families: the tables of
+one family are sign-flipped together, pairs of tables within a family are left out of the agreement
+statistic, and a family is left out as a whole in the held-out part, so the evidence counts 43
+independent units, not 45 tables. The full test, with 1,000 random gene sets per left-out family, is
+the slowest step of this vignette (timing below).
+
+```{r}
+universe <- get_gene_universe("PDS")
+t0 <- Sys.time()
+tst <- test_signature(de_list, n_top = 42, n_random = 1000, gene_universe = universe,
+                      families = families, seed = 1)
+tst$verdict
+tst$agreement
+summary(tst$held_out_family$auroc)   # one held-out AUROC per family
+Sys.time() - t0
+```
+
+```{r test, fig.width = 9, fig.height = 7, fig.cap = fig("The 45 podocyte DE tables (43 families) share a signature. Left: agreement between families against the sign-flip null. Right: concordance of the signature with each left-out table, against random gene sets.")}
+plot(tst)
+```
+
+# 3. Deriving the signature, and comparing it with the bundled PDS
+
+These are the tables of the updated PDS (v3), which was derived as published, with every table
+counted once. Deriving the same way reproduces the bundled `get_signature("PDS", version = "v3")`:
+the same genes in the same directions, and the same top 42 in the same order:
+
+```{r}
+sig <- derive_signature(de_list, gene_universe = universe)
+sig
+pds_v3 <- get_signature("PDS", version = "v3")
+c(derived = nrow(sig), bundled = nrow(pds_v3))
+setequal(paste(sig$gene, sig$direction), paste(pds_v3$gene, pds_v3$direction))  # same genes and directions
+identical(head(sig$gene, 42), head(pds_v3$gene, 42))           # same top 42, same order
+pds <- get_signature("PDS")                                    # as published in 2026
+length(intersect(head(sig$gene, 42), head(pds$gene, 42)))
+```
+
+Below the top 42 the order can differ slightly: two genes at ranks 319 and 320 swap places, because
+the tables here are rounded to 6 significant digits.
+
+With `families`, the three GSE146912 tables share one vote, as in the test above. Genes that are
+consistent mainly because that study counts three times then drop out, and the signature is shorter,
+but its top 42 hardly change:
+
+```{r}
+sig_fam <- derive_signature(de_list, gene_universe = universe, families = families)
+c(genes = nrow(sig_fam), shared_top42 = length(intersect(head(sig$gene, 42), head(sig_fam$gene, 42))))
+```
+
+This vignette continues with `sig`, the signature derived as published, so that it matches the
+bundled PDS v3.
+
+How consistently the top 42 genes change across the 45 studies:
+
+```{r signature, fig.width = 10, fig.height = 11, fig.cap = fig("Log2 fold changes of the top 42 genes in the 45 DE tables; genes and studies are clustered.")}
+plot(sig, n = 42, de_list = de_list)
+```
+
+```{r}
+infl <- study_influence(de_list, n_top = 42, gene_universe = universe)
+head(infl[order(infl$top_overlap), ], 5)   # studies whose removal changes the top 42 most
+```
+
+# 4. Scoring podocytes the signature was not derived from
+
+GSE184652 is not among the DE tables, so the full signature can be used. (If the data you score had
+contributed DE tables, you would derive the signature again without them, e.g.
+`derive_signature(de_list[setdiff(names(de_list), own_tables)], gene_universe = universe)`; otherwise
+the scores test the signature on its own training data.)
+
+Score all podocytes, then average per sample. Nuclei of one mouse are not independent:
+
+```{r}
+t0 <- Sys.time()
+sc <- score_signature(podo$counts, sig, n_top = 42, data_type = "single_cell", seed = 1)
+Sys.time() - t0
+podo$meta$score <- sc$score
+
+per_sample <- aggregate(score ~ condition + sample, data = podo$meta, FUN = mean)
+per_sample[order(per_sample$condition, per_sample$sample), ]
+```
+
+One row per mouse (controls black, db/db orange; in brackets the number of nuclei):
+
+```{r scores, fig.width = 7, fig.height = 7, fig.cap = fig("Scores of GSE184652 podocyte nuclei per mouse. Samples with fewer than 20 nuclei are drawn with dashed lines.")}
+plot_scores(sc, podo$meta$condition, podo$meta$sample, control = "control")
+```
+
+Compare each db/db group with the controls by the sample means (5 or 6 mice per group). The three
+comparisons share one control group and are not adjusted for multiple testing, so read them as
+exploratory (with a Bonferroni correction, multiply each p-value by 3):
+
+```{r}
+sapply(c("dbdb", "dbdb_renin_2d", "dbdb_renin_2w"), function(k)
+  wilcox.test(per_sample$score[per_sample$condition == k],
+              per_sample$score[per_sample$condition == "control"])$p.value)
+```
+
+# 5. Does the result depend on the signature size?
+
+`sweep_signature()` compares one group with the controls. To use all db/db mice, pool them into one
+label:
+
+```{r}
+lab <- ifelse(podo$meta$condition == "control", "control", "disease")
+sw <- sweep_signature(podo$counts, sig, lab, sizes = c(5, 10, 20, 42, 70, 100, 200, 400),
+                      sample_id = podo$meta$sample, control = "control",
+                      data_type = "single_cell", seed = 1)
+as.data.frame(sw)[, c("level", "n_top", "n", "auroc", "cohens_d")]
+```
+
+```{r sweeps, fig.width = 6, fig.height = 4.5, fig.cap = fig("Separation of all db/db mice from the db/m controls (AUROC) by signature size, per sample and per nucleus.")}
+plot(sw)
+```
+
+The curve shows how sensitive the result is to the size, not which size to report: choosing the size
+on the data you report on overfits (`vignette("sigsemble")`, section 8). To choose a size for a new
+signature, run `sweep_signature()` on several labelled datasets that you will not report on.
+
+# 6. Is the score biased by depth?
+
+Run the checks on all nuclei, one group per condition:
+
+```{r}
+t0 <- Sys.time()
+db <- check_depth_bias(podo$counts, sig, labels = podo$meta$condition, sample_id = podo$meta$sample,
+                       n_top = 42, n_random = 20, data_type = "single_cell", seed = 1)
+Sys.time() - t0
+db$correlation[db$correlation$by != "sample_id", ]
+db$downsampling_summary[db$downsampling_summary$by == "label" & db$downsampling_summary$fraction == 0.25, ]
+```
+
+```{r depth, fig.width = 12, fig.height = 4, fig.cap = fig("Depth bias of the score, one colour per condition: score against counts per nucleus, change under downsampling, and the signature compared with expression-matched random gene sets.")}
+plot(db, control = "control")
+```
+
+Check whether the groups differ in depth:
+
+```{r}
+podo$meta$n_count <- Matrix::colSums(podo$counts)
+aggregate(n_count ~ condition, data = podo$meta, FUN = median)
+```
+
+How to read this (here, on the GSE184652 podocytes):
+
+- Within each group, the score falls as depth rises (negative `rho_n_count`), and downsampling raises
+  it (negative `median_slope`): lower-depth nuclei score higher, a technical effect.
+- Random gene sets of the same expression level depend on depth about as much (`rho_excess` between
+  −0.07 and 0.16), so the bias is a property of AUCell on sparse data rather than of this signature.
+- The groups have similar median depths, which reduces the concern that a broad difference in depth
+  between the groups drives the difference between db/db and control mice. It does not show that
+  depth has no effect on the separation: depth can still differ in other ways between the groups. In
+  a dataset where condition and control cells differ in depth, check the direction before
+  interpreting a difference. The comparison between groups itself rests on the sample means
+  (section 4); the depth checks are a sensitivity analysis, not part of that test.
+
+# 7. Using the bundled signature instead
+
+Without your own DE tables, score with a bundled signature directly. Neither the published PDS nor
+PDS v3 includes GSE184652:
+
+```{r}
+for (v in c("published", "v3")) {
+  s <- score_signature(podo$counts, get_signature("PDS", version = v), n_top = 42,
+                       data_type = "single_cell", seed = 1)
+  podo$meta[[paste0("score_", v)]] <- s$score
+}
+aggregate(cbind(score, score_published, score_v3) ~ condition, data = podo$meta, FUN = mean)
+```
+
+# Session information
+
+```{r session}
+sessionInfo()
+```

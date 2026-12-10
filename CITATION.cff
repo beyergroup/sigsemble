@@ -1,0 +1,48 @@
+cff-version: 1.2.0
+message: "If you use sigsemble, please cite the software (this version's Zenodo DOI) and the article below."
+title: "sigsemble: Consensus Transcriptomic Signatures and Rank-Based Scores"
+type: software
+version: 0.1.4
+date-released: "2026-12-10"
+license: MIT
+repository-code: "https://github.com/beyergroup/sigsemble"
+url: "https://beyergroup.github.io/sigsemble/"
+abstract: >-
+  R package that derives consensus transcriptomic signatures from differential expression
+  results of several studies by rank aggregation or random-effects meta-analysis, tests whether
+  the studies agree, and scores cells, spots or bulk samples with such signatures using AUCell.
+  It implements the method behind the podocyte and hepatocyte damage scores of
+  Padvitski et al. (2026).
+keywords:
+  - transcriptomic signature
+  - meta-analysis
+  - rank aggregation
+  - AUCell
+  - single-cell RNA-seq
+  - R
+authors:
+  - family-names: Padvitski
+    given-names: Tsimafei
+    affiliation: University of Cologne
+    orcid: "https://orcid.org/0000-0001-9528-8657"
+  - family-names: Unger Avila
+    given-names: Paula
+    affiliation: University of Cologne
+  - family-names: Grobushkin
+    given-names: Pavel
+    affiliation: University of Cologne
+references:
+  - type: article
+    title: "Cell-type-specific damage scores reveal kidney and liver disease trajectories in single-cell and spatial transcriptomics"
+    authors:
+      - family-names: Padvitski
+        given-names: Tsimafei
+      - family-names: Unger Avila
+        given-names: Paula
+      - name: "et al."
+    journal: Cell Genomics
+    volume: 6
+    issue: 10
+    start: 101337
+    year: 2026
+    doi: 10.1016/j.xgen.2026.101337
