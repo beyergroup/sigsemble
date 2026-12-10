@@ -2,8 +2,8 @@
 # Build with tools/build_site.R, from the root:
 #   Rscript tools/build_site.R
 # The podocyte article is precomputed (tools/precompute_vignettes.R), so the site needs no data.
-# GitHub Pages deployment (Actions workflow) is added when the repository goes public; url is the
-# address the site will then have.
+# Published on GitHub Pages at the url below by .github/workflows/pkgdown.yaml (every push to main
+# and every release).
 
 url: https://beyergroup.github.io/sigsemble/
 destination: site
